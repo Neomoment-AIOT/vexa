@@ -36,6 +36,12 @@ export const teamsParticipantSelectors: string[] = [
   // display name in data-tid and nests the voice-level outline below it.  Broad
   // tile/roster selectors remain fallbacks for layouts without this wrapper.
   '[data-stream-type][data-tid]',
+  '[data-cid="calling-participant-stream"]',
+  '[data-tid="calling-participant-stream"]',
+  '[data-tid="video-gallery-item"]',
+  '[data-tid="gallery-tile"]',
+  '[data-tid^="roster-participant-"]',
+  '[data-tid="attendee-list-item"]',
   '[data-tid*="participant"]',
   '[aria-label*="participant"]',
   '[data-tid*="roster"]',

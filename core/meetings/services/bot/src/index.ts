@@ -41,7 +41,8 @@ import { createSttFaultReporter } from './stt-faults.js';
 import { withNavigationRefusal } from './meeting-navigation.js';
 import { launchBrowser, startCaptureBridge, startRecording, restartMixedCapture, createSpeakController, createChatSender, type BrowserSession } from './capture-bridge.js';
 import { createActDispatch } from './act-dispatch.js';
-import { createDeafLaneMonitor, createRemoteAudioActivityTap, deafLaneFault, createSilenceAlonenessSource, resolveAloneSilenceWindowMs } from './aloneness.js';
+import { createDeafLaneMonitor, createRemoteAudioActivityTap, deafCaptureGuardAdapter, deafLaneFault, createSilenceAlonenessSource, resolveAloneSilenceWindowMs, silenceAlonenessAdapter } from './aloneness.js';
+import { createScheduledEndLeaveGuardAdapter, resolveScheduledEndMs } from './leave-policy.js';
 import { installSignalHandlers } from './signals.js';
 import { createVoiceNoteJoinDriver, createVoiceNotePipeline, createVoiceNoteSource, voiceNoteIdleMs, voiceNoteMaxActiveMs } from './voice-note.js';
 import { createRedisAudioStreamReader, redisStreamClientFrom, type LiveRedisStreamClient } from './adapters/voice-note-redis.js';
@@ -242,12 +243,18 @@ export async function main(env: NodeJS.ProcessEnv = process.env): Promise<number
   // the browser exists, and the restart needs the live page. Unset until the session launches
   // (and after a launch failure), in which case the guard just holds and keeps checking.
   let restartCapture: (() => void) | undefined;
+  const scheduledEndMs = resolveScheduledEndMs(
+    inv as Invocation & { scheduledEnd?: string | number; scheduledEndAt?: string | number },
+    env,
+  );
+  const scheduledEndGuard = createScheduledEndLeaveGuardAdapter({ scheduledEndMs });
   const aloneness = createSilenceAlonenessSource({
     activity: remoteAudioActivity,
     windowMs: aloneSilenceWindowMs,
+    adapters: [silenceAlonenessAdapter, deafCaptureGuardAdapter, scheduledEndGuard],
     onCaptureFault: () => restartCapture?.(),
   });
-  console.log(`[bot] aloneness: silence adapter + deaf-capture guard enabled (window_ms=${aloneSilenceWindowMs})`);
+  console.log(`[bot] aloneness: silence + deaf-capture + scheduled-end guard enabled (window_ms=${aloneSilenceWindowMs}, scheduled_end_ms=${scheduledEndMs ?? 'unset'})`);
   // The deaf-lane guard: audio keeps arriving and no STT round-trip settles. Its incident is a
   // typed fault on the same accumulator the terminal lifecycle event reports, so a lane that went
   // deaf mid-meeting ends `degraded`, never as a clean meeting that just stopped talking.

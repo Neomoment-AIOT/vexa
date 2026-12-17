@@ -17,6 +17,7 @@ import {
 import type { BotStatus } from './contracts.js';
 import type { Invocation } from './config.js';
 import type { JoinDriver, JoinOutcome, JoinResult, JoinSignals } from './ports.js';
+import { resolveLobbyDisplayName, resolveLobbyTimeoutMs, resolveScheduledEndMs } from './leave-policy.js';
 
 /**
  * Map @vexa/join's typed AdmissionError `outcome` → a JoinOutcome (G1).
@@ -110,7 +111,15 @@ export function createBrowserJoinDriver(
   // The deadline the CONTROL PLANE issued for this run. A lobby wait is only an "expiry" relative
   // to the budget we ourselves handed the bot (#862) — without it, the classifier can say the bot
   // waited 13 minutes but not whether that was the whole allowance or a third of it.
-  const lobbyBudgetMs = inv.automaticLeave?.waitingRoomTimeout;
+  const scheduledEndMs = resolveScheduledEndMs(
+    inv as Invocation & { scheduledEnd?: string | number; scheduledEndAt?: string | number },
+  );
+  const lobbyBudgetMs = resolveLobbyTimeoutMs({
+    scheduledEndMs,
+    explicitWaitingRoomTimeoutMs: inv.automaticLeave?.waitingRoomTimeout,
+    nowMs: now(),
+  });
+  const effectiveBotName = resolveLobbyDisplayName(inv.botName);
   // The signals as of the last join attempt's exit. This is the ONLY channel for a
   // non-`AdmissionError` throw (a browser crash, a navigation error): that stack unwinds past every
   // return path, so the measurements have to be parked somewhere the orchestrator's catch can still
@@ -129,10 +138,10 @@ export function createBrowserJoinDriver(
         r = await joinMeeting(page, {
           meetingUrl: inv.meetingUrl ?? '',
           platform,
-          botName: inv.botName,
+          botName: effectiveBotName,
           passcode: inv.passcode,                      // zoom passcode screen / jitsi room password
           authenticated: inv.authenticated,            // join as a signed-in user (persistent context)
-          waitingRoomTimeoutMs: inv.automaticLeave?.waitingRoomTimeout,
+          waitingRoomTimeoutMs: lobbyBudgetMs,
           hooks: {
             onState: (s: JoinState) => {
               // Stamp the lobby arrival BEFORE reporting: `report` is fire-and-forget and may be
