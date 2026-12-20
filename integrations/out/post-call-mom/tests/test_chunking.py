@@ -1,5 +1,14 @@
 """Long audio is transcribed in bounded chunks with correct absolute timestamps."""
-from post_call_mom.transcribe import ChunkedTranscriber, plan_chunks
+import threading
+import time
+
+import pytest
+
+from post_call_mom.transcribe import (
+    ChunkedTranscriber,
+    plan_chunks,
+    transcription_timeout_seconds,
+)
 
 SR = 16000
 
@@ -83,3 +92,67 @@ def test_model_is_loaded_once_for_many_chunks(tmp_path):
     tx.transcribe(tmp_path / "a.webm")
     tx.transcribe(tmp_path / "b.webm")
     assert len(loads) == 1
+
+
+def test_transcription_timeout_scales_with_audio_length(tmp_path):
+    # Short calls hit the 900s floor: max(900, ceil(audio_s * 3 + 300))
+    assert transcription_timeout_seconds(0) == 900
+    assert transcription_timeout_seconds(60) == 900
+    assert transcription_timeout_seconds(200) == 900
+    # Just above floor rounds up with ceil
+    assert transcription_timeout_seconds(200.1) == 901
+    # 60-minute call (3600s): ceil(3600 * 3 + 300) = 11100s
+    assert transcription_timeout_seconds(3600) == 11100
+
+    # Exceeding the scaled timeout (3900s for 1200s audio) between chunks raises TimeoutError
+    ticks = iter([0.0, 0.0, 3901.0])
+    tx = ChunkedTranscriber(
+        model_factory=lambda: FakeModel(),
+        decode=lambda p: [0] * (20 * 60 * SR),
+        sample_rate=SR,
+        chunk_seconds=600,
+        monotonic=lambda: next(ticks),
+    )
+    with pytest.raises(TimeoutError):
+        tx.transcribe(tmp_path / "long.webm")
+
+
+def test_transcriber_serializes_concurrent_calls(tmp_path):
+    active = 0
+    max_active = 0
+    guard = threading.Lock()
+    entered_first = threading.Event()
+
+    class SlowModel:
+        def transcribe(self, audio, **kw):
+            nonlocal active, max_active
+            with guard:
+                active += 1
+                max_active = max(max_active, active)
+            entered_first.set()
+            time.sleep(0.05)
+            with guard:
+                active -= 1
+            return iter([_Seg(0.5, 1.0, "ok")]), _Info()
+
+    tx = ChunkedTranscriber(
+        model_factory=lambda: SlowModel(),
+        decode=lambda p: [0] * (10 * SR),
+        sample_rate=SR,
+        chunk_seconds=600,
+    )
+    results = []
+
+    def run(name):
+        results.append(tx.transcribe(tmp_path / name))
+
+    t1 = threading.Thread(target=run, args=("a.webm",))
+    t2 = threading.Thread(target=run, args=("b.webm",))
+    t1.start()
+    entered_first.wait(timeout=2.0)
+    t2.start()
+    t1.join(timeout=5.0)
+    t2.join(timeout=5.0)
+
+    assert len(results) == 2
+    assert max_active == 1
