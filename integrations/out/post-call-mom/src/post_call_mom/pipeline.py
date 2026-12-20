@@ -55,7 +55,8 @@ class Pipeline:
         if not transcript.strip():
             self.sink.insert(cards.error_card(
                 meeting, "No speech in call audio",
-                f"faster-whisper heard no speech in {audio_path.name}", str(transcript_path)))
+                f"faster-whisper heard no speech in {audio_path.name}", str(transcript_path),
+                transcript_path=transcript_path))
             return {"status": "error", "stage": "transcribe", "out_dir": out_dir}
 
         try:
@@ -63,10 +64,11 @@ class Pipeline:
         except RouterError as e:
             self.sink.insert(cards.error_card(
                 meeting, "Minutes generation failed",
-                f"{e}. Transcript is saved; re-run minutes from it.", str(transcript_path)))
+                f"{e}. Transcript is saved; re-run minutes from it.", str(transcript_path),
+                transcript_path=transcript_path))
             return {"status": "error", "stage": "router", "out_dir": out_dir}
 
         mom_path = out_dir / "mom.md"
         mom_path.write_text(render_mom_md(mom, meeting), encoding="utf-8")
-        self.sink.insert(cards.success_card(meeting, mom.summary, mom_path))
+        self.sink.insert(cards.success_card(meeting, mom.summary, mom_path, transcript_path))
         return {"status": "ok", "out_dir": out_dir}

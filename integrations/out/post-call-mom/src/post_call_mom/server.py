@@ -31,39 +31,47 @@ def verify_signature(secret: str, ts, body: bytes, header) -> bool:
     return hmac.compare_digest(want, str(header))
 
 
+def card_sink_from_env(env=os.environ):
+    """MOM_DB_DRY_RUN=1 prints the ops_items SQL instead of running it (no DSN needed)."""
+    from .cards import DryRunCardSink, PostgresCardSink
+
+    if env.get("MOM_DB_DRY_RUN", "").strip().lower() in ("1", "true", "yes"):
+        return DryRunCardSink()
+    return PostgresCardSink(env["OPS_ITEMS_DSN"])
+
+
 def build_from_env(env=os.environ):
-    from .cards import PostgresCardSink
     from .ledger import Ledger
     from .pipeline import Pipeline
-    from .router import RouterClient
+    from .router import FallbackRouter, routers_from_env
     from .transcribe import ChunkedTranscriber
     from .vexa_audio import VexaAudioSource
 
     root = Path(env.get("MOM_OUT_ROOT", r"C:\dev\_qa_share\vexa-mom"))
+    sink = card_sink_from_env(env)
     pipe = Pipeline(
         audio_source=VexaAudioSource(base_url=env["VEXA_API_URL"], api_key=env["VEXA_API_KEY"]),
         transcriber=ChunkedTranscriber(chunk_seconds=int(env.get("MOM_CHUNK_SECONDS", "600"))),
-        router=RouterClient(base_url=env["MOM_LLM_ROUTER_URL"],
-                            api_key=env.get("MOM_LLM_ROUTER_KEY", ""),
-                            model=env.get("MOM_LLM_MODEL", "deepseek-chat")),
-        card_sink=PostgresCardSink(env["OPS_ITEMS_DSN"]),
+        router=FallbackRouter(routers_from_env(env)),
+        card_sink=sink,
         out_root=root,
     )
-    return Ledger(root / "ledger.sqlite"), pipe
+    return Ledger(root / "ledger.sqlite"), pipe, sink.has_card_for_meeting
 
 
 def serve(host="0.0.0.0", port=8787, env=os.environ):
     for stream in (sys.stdout, sys.stderr):  # Urdu in a log line must not kill the worker
         stream.reconfigure(encoding="utf-8", errors="replace")
     secret = env["VEXA_WEBHOOK_SECRET"]
-    ledger, pipe = build_from_env(env)
+    ledger, pipe, prior_card = build_from_env(env)
     jobs: queue.Queue = queue.Queue()
 
     def worker():
         while True:
             envelope = jobs.get()
             try:
-                print(json.dumps(handle_event(envelope, ledger=ledger, pipeline=pipe), default=str))
+                print(json.dumps(handle_event(envelope, ledger=ledger, pipeline=pipe,
+                                              prior_card=prior_card), default=str))
             except Exception:
                 traceback.print_exc()
 

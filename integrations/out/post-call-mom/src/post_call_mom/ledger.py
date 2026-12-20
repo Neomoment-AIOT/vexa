@@ -16,9 +16,19 @@ class Ledger:
     def __init__(self, path):
         self._path = str(path)
         Path(self._path).parent.mkdir(parents=True, exist_ok=True)
-        with self._connect() as db:
-            db.execute("PRAGMA journal_mode=WAL")
-            db.execute("CREATE TABLE IF NOT EXISTS claims (key TEXT PRIMARY KEY, claimed_at REAL)")
+        # Switching journal mode does not wait on the busy timeout, so two ledgers opened at the
+        # same moment retry briefly instead of failing with "database is locked".
+        for attempt in range(100):
+            try:
+                with self._connect() as db:
+                    db.execute("PRAGMA journal_mode=WAL")
+                    db.execute("CREATE TABLE IF NOT EXISTS claims "
+                               "(key TEXT PRIMARY KEY, claimed_at REAL)")
+                break
+            except sqlite3.OperationalError as e:
+                if "locked" not in str(e) or attempt == 99:
+                    raise
+                time.sleep(0.05)
 
     def _connect(self):
         return sqlite3.connect(self._path, timeout=30, isolation_level=None)

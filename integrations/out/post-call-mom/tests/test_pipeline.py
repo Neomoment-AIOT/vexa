@@ -23,10 +23,12 @@ def test_happy_path_writes_files_and_one_decision_card(fakes):
     assert len(sink.cards) == 1
     card = sink.cards[0]
     assert card["kind"] == "decision"
-    assert card["owner"] == "Suhail"
+    assert card["owner"] == "Claude"
     assert card["status"] == "IN_AUDIT"
     assert card["links"]["next"].startswith("Team agreed to ship")
     assert card["links"]["url"] == str(out_dir / "mom.md")
+    assert card["links"]["transcript_path"] == str(out_dir / "transcript.txt")
+    assert card["links"]["meeting_id"] == 11367
 
 
 def test_no_audio_gives_clear_error_card_and_no_llm_call(fakes):
@@ -40,7 +42,7 @@ def test_no_audio_gives_clear_error_card_and_no_llm_call(fakes):
     assert len(sink.cards) == 1
     card = sink.cards[0]
     assert card["kind"] == "decision"
-    assert card["owner"] == "Suhail"
+    assert card["owner"] == "Claude"
     assert card["status"] == "IN_AUDIT"
     assert card["title"].startswith("[ERROR] No audio")
     assert "11367" in card["title"]
