@@ -1,0 +1,21 @@
+services:
+  vexa-webhook:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    restart: unless-stopped
+    ports:
+      - '8788'
+    environment:
+      - VEXA_WEBHOOK_SECRET=${VEXA_WEBHOOK_SECRET}
+      - DATABASE_URL=${DATABASE_URL}
+      - HOST=${HOST:-0.0.0.0}
+      - PORT=${PORT:-8788}
+    networks:
+      - coolify
+      - xzre0jtb0k0ibgtvjd9ezzth
+networks:
+  coolify:
+    external: true
+  xzre0jtb0k0ibgtvjd9ezzth:
+    external: true
